@@ -6,8 +6,8 @@
   mkNodeDepsWithPkgs,
   mkNodeApps,
   mkNodeAppsWithPkgs,
-  mkNodeAppsUpdateScript,
-  mkNodeAppsUpdateScriptWithPkgs,
+  mkNodeAppsDepsUpdateScript,
+  mkNodeAppsDepsUpdateScriptWithPkgs,
 }:
 let
   hashes = {
@@ -43,8 +43,10 @@ in
     pkgs
     mkNodeApps
     mkNodeAppsWithPkgs
-    mkNodeAppsUpdateScript
-    mkNodeAppsUpdateScriptWithPkgs
+    mkNodeAppsDepsUpdateScript
+    mkNodeAppsDepsUpdateScriptWithPkgs
+    mkNodeDeps
     hashes
     ;
 })
+// (import ./deps_update.nix { inherit pkgs; })

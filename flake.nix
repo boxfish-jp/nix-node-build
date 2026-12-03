@@ -20,10 +20,7 @@
         (import ./lib/mk_node_app.nix { inherit pkgs; })
         // (import ./lib/mk_node_deps.nix { inherit pkgs; })
         // (import ./lib/mk_node_apps.nix { inherit pkgs; })
-        // (import ./lib/mk_node_apps_update_script.nix {
-          inherit pkgs;
-          libPath = ./lib;
-        });
+        // (import ./lib/mk_node_apps_deps_update_script.nix { inherit pkgs; });
 
       mkNodeAppWithPkgs =
         { pkgs, ... }@args: (libFor pkgs).mkNodeApp (builtins.removeAttrs args [ "pkgs" ]);
@@ -34,9 +31,8 @@
       mkNodeAppsWithPkgs =
         { pkgs, ... }@args: (libFor pkgs).mkNodeApps (builtins.removeAttrs args [ "pkgs" ]);
 
-      mkNodeAppsUpdateScriptWithPkgs =
-        { pkgs, ... }@args:
-        (libFor pkgs).mkNodeAppsUpdateScript (builtins.removeAttrs args [ "pkgs" ]);
+      mkNodeAppsDepsUpdateScriptWithPkgs =
+        { pkgs, ... }@args: (libFor pkgs).mkNodeAppsDepsUpdateScript (builtins.removeAttrs args [ "pkgs" ]);
 
       perSystem = forAllSystems libFor;
     in
@@ -45,7 +41,7 @@
         mkNodeApp = mkNodeAppWithPkgs;
         mkNodeDeps = mkNodeDepsWithPkgs;
         mkNodeApps = mkNodeAppsWithPkgs;
-        mkNodeAppsUpdateScript = mkNodeAppsUpdateScriptWithPkgs;
+        mkNodeAppsDepsUpdateScript = mkNodeAppsDepsUpdateScriptWithPkgs;
       };
 
       checks = forAllSystems (
@@ -58,9 +54,8 @@
           mkNodeDepsWithPkgs = self.lib.mkNodeDeps;
           mkNodeApps = self.lib.${pkgs.stdenv.hostPlatform.system}.mkNodeApps;
           mkNodeAppsWithPkgs = self.lib.mkNodeApps;
-          mkNodeAppsUpdateScript =
-            self.lib.${pkgs.stdenv.hostPlatform.system}.mkNodeAppsUpdateScript;
-          mkNodeAppsUpdateScriptWithPkgs = self.lib.mkNodeAppsUpdateScript;
+          mkNodeAppsDepsUpdateScript = self.lib.${pkgs.stdenv.hostPlatform.system}.mkNodeAppsDepsUpdateScript;
+          mkNodeAppsDepsUpdateScriptWithPkgs = self.lib.mkNodeAppsDepsUpdateScript;
         }
       );
 

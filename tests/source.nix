@@ -25,6 +25,10 @@ in
     (appWithSource derivationSource).src.drvPath == derivationSource.drvPath
   );
 
+  source-path-like-passes-through = check "source-path-like-passes-through" (
+    (appWithSource { outPath = "${fixture}"; }).src.outPath == "${fixture}"
+  );
+
   source-url-string-throws = check "source-url-string-throws" (
     expectThrows (appDrvPath "https://example.com/app.tar.gz")
   );

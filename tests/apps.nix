@@ -2,13 +2,14 @@
   pkgs,
   mkNodeApps,
   mkNodeAppsWithPkgs,
-  mkNodeAppsUpdateScript,
-  mkNodeAppsUpdateScriptWithPkgs,
+  mkNodeAppsDepsUpdateScript,
+  mkNodeAppsDepsUpdateScriptWithPkgs,
+  mkNodeDeps,
   hashes,
 }:
 let
   inherit (pkgs) lib;
-  inherit (import ./lib.nix { inherit pkgs; }) check outputCheck;
+  inherit (import ./lib.nix { inherit pkgs; }) check outputCheck expectThrows;
 
   npmSource = ./fixtures/npm;
 
@@ -39,48 +40,79 @@ let
     };
   };
 
-  githubApp = mkNodeApps {
-    packages = {
-      gh = {
-        src = {
-          type = "github";
-          owner = "boxfish-jp";
-          repo = "nix-node-build";
-          rev = "v0.1.0";
-          hash = lib.fakeHash;
-        };
-        depsHash = lib.fakeHash;
-        packageManager = "npm";
-      };
-    };
-  };
-
-  generatedApps = mkNodeApps {
-    packages = import ./fixtures/packages.nix;
-  };
-
-  updateScript = mkNodeAppsUpdateScript {
+  pathLikeApps = mkNodeApps {
     packages = {
       fixture-npm = {
-        src = "./fixtures/npm";
+        src = {
+          outPath = "${npmSource}";
+        };
+        depsHash = hashes.npm;
+        version = "1.0.0";
       };
     };
   };
 
-  updateScriptWithPkgs = mkNodeAppsUpdateScriptWithPkgs {
+  sharedDeps = mkNodeDeps {
+    src = npmSource;
+    depsHash = hashes.npm;
+    packageManager = "npm";
+  };
+
+  updateScript = mkNodeAppsDepsUpdateScript {
+    packages = {
+      fixture-npm = {
+        src = npmSource;
+      };
+    };
+  };
+
+  updateScriptWithPkgs = mkNodeAppsDepsUpdateScriptWithPkgs {
     inherit pkgs;
     packages = {
       fixture-npm = {
-        src = "./fixtures/npm";
+        src = npmSource;
+      };
+    };
+  };
+
+  updateScriptWithSharedDeps = mkNodeAppsDepsUpdateScript {
+    packages = {
+      normal = {
+        src = npmSource;
+        depsHash = hashes.npm;
+      };
+      shared = {
+        src = throw "skipped entry must not be evaluated";
+        deps = sharedDeps;
+      };
+      nullable = {
+        src = npmSource;
+        deps = null;
+      };
+    };
+  };
+
+  updateScriptWithSrcDefaults = mkNodeAppsDepsUpdateScript {
+    defaults = {
+      src = npmSource;
+    };
+    packages = {
+      fixture-npm = { };
+    };
+  };
+
+  updateScriptWithDerivationDefaults = mkNodeAppsDepsUpdateScript {
+    defaults = {
+      nodejs = pkgs.nodejs_22;
+    };
+    packages = {
+      fixture-npm = {
+        src = npmSource;
       };
     };
   };
 in
 {
-  apps-npm = apps.fixture-npm;
-  apps-generated = generatedApps.fixture-npm;
-  apps-update-script = updateScript;
-
   apps-npm-output = outputCheck "apps-npm-output" ''
     test -f ${apps.fixture-npm}/package.json
     test -d ${apps.fixture-npm}/node_modules/is-number
@@ -111,23 +143,56 @@ in
     test -d ${defaultsApps.unpruned}/node_modules/is-odd
   '';
 
-  apps-github-src-expands-to-fetch-from-github = check "apps-github-src-expands-to-fetch-from-github" (
-    githubApp.gh.src.drvPath
-    == (pkgs.fetchFromGitHub {
-      owner = "boxfish-jp";
-      repo = "nix-node-build";
-      rev = "v0.1.0";
-      hash = lib.fakeHash;
-    }).drvPath
-    && githubApp.gh.name == "gh-0.0.0"
-  );
-
-  apps-generated-file-output = outputCheck "apps-generated-file-output" ''
-    test -d ${generatedApps.fixture-npm}/node_modules/is-number
-    grep -q "built with npm" ${generatedApps.fixture-npm}/dist/index.html
+  apps-path-like-src-output = outputCheck "apps-path-like-src-output" ''
+    test -f ${pathLikeApps.fixture-npm}/package.json
+    test -d ${pathLikeApps.fixture-npm}/node_modules/is-number
+    grep -q "built with npm" ${pathLikeApps.fixture-npm}/dist/index.html
   '';
 
-  apps-update-script-is-a-derivation = check "apps-update-script-is-a-derivation" (
-    lib.isDerivation updateScript && lib.isDerivation updateScriptWithPkgs
+  apps-string-src-throws = check "apps-string-src-throws" (
+    expectThrows (
+      (mkNodeApps {
+        packages = {
+          bad = {
+            src = "./fixtures/npm";
+            depsHash = hashes.npm;
+          };
+        };
+      }).bad.drvPath
+    )
+  );
+
+  apps-deps-update-script-is-a-derivation = check "apps-deps-update-script-is-a-derivation" (
+    builtins.seq updateScript.drvPath (builtins.seq updateScriptWithPkgs.drvPath true)
+  );
+
+  apps-deps-update-skips-deps-entries = check "apps-deps-update-skips-deps-entries" (
+    builtins.seq updateScriptWithSharedDeps.drvPath true
+  );
+
+  apps-deps-update-accepts-src-defaults = check "apps-deps-update-accepts-src-defaults" (
+    builtins.seq updateScriptWithSrcDefaults.drvPath true
+  );
+
+  apps-deps-update-accepts-derivation-defaults = check "apps-deps-update-accepts-derivation-defaults" (
+    builtins.seq updateScriptWithDerivationDefaults.drvPath true
+  );
+
+  apps-deps-update-targets-content = outputCheck "apps-deps-update-targets-content" ''
+    targets=${updateScriptWithSharedDeps.passthru.targets}
+    grep -q '"normal"' "$targets"
+    grep -q '"nullable"' "$targets"
+    if grep -q '"shared"' "$targets"; then
+      echo "the shared entry must not be in targets" >&2
+      exit 1
+    fi
+  '';
+
+  apps-deps-update-script-runs = outputCheck "apps-deps-update-script-runs" ''
+    ${lib.getExe updateScript} --help >/dev/null
+  '';
+
+  apps-deps-update-get-exe = check "apps-deps-update-get-exe" (
+    lib.isString (lib.getExe updateScript)
   );
 }
