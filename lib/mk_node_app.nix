@@ -2,6 +2,8 @@
 let
   inherit (pkgs) lib;
 
+  inherit (import ./source.nix { inherit lib; }) isSupportedSource;
+
   inherit (import ./package_manager { inherit pkgs; }) resolvePackageManager;
   inherit (import ./mk_node_deps.nix { inherit pkgs; }) mkNodeDeps;
 
@@ -54,10 +56,10 @@ in
     }:
     let
       source =
-        if builtins.isPath src || lib.isDerivation src then
+        if isSupportedSource src then
           src
         else
-          throw "mkNodeApp: src must be a path or a derivation.";
+          throw "mkNodeApp: src must be a path, a derivation, or a path-like set with an outPath attribute.";
       manager = resolvePackageManager { inherit packageManager source; };
 
       npmDepsFetcherVersion = extraAttrs.npmDepsFetcherVersion or 1;

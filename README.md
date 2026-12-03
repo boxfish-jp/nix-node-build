@@ -126,6 +126,126 @@ outputs = { nixpkgs, nix-node-build, ... }:
 
 `lib.${system}.mkNodeDeps` も同じように使えます（`pkgs` は不要です）。
 
+## 複数のアプリをまとめてビルドする
+
+複数の Node アプリをまとめて管理する場合は、`mkNodeApps` を使います。
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nix-node-build.url = "github:boxfish-jp/nix-node-build";
+
+    my-cli = {
+      url = "github:some-owner/my-cli";
+      flake = false;
+    };
+  };
+
+  outputs = { self, nixpkgs, nix-node-build, my-cli, ... }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (nixpkgs.legacyPackages.${system}));
+
+      deps =
+        if builtins.pathExists ./deps.lock.json
+        then builtins.fromJSON (builtins.readFile ./deps.lock.json)
+        else { };
+
+      nodePackages = {
+        my-cli = {
+          src = my-cli;
+          version = "1.2.0";
+          depsHash = deps.my-cli or (throw "deps.lock.json is missing my-cli; run nix run .#update-deps");
+        };
+        local-app = {
+          src = ./local-app;
+          depsHash = deps.local-app or (throw "deps.lock.json is missing local-app; run nix run .#update-deps");
+        };
+      };
+    in {
+      packages = forAllSystems (pkgs:
+        nix-node-build.lib.${pkgs.stdenv.hostPlatform.system}.mkNodeApps {
+          packages = nodePackages;
+          defaults = {
+            nodejs = pkgs.nodejs_22;
+          };
+        });
+
+      apps = forAllSystems (pkgs: {
+        update-deps = {
+          type = "app";
+          program = nixpkgs.lib.getExe (
+            nix-node-build.lib.${pkgs.stdenv.hostPlatform.system}.mkNodeAppsDepsUpdateScript {
+              packages = nodePackages;
+              defaults = {
+                nodejs = pkgs.nodejs_22;
+              };
+              output = "deps.lock.json";
+            }
+          );
+          meta.description = "Recompute depsHash for the Node apps";
+        };
+      });
+    };
+}
+```
+
+`src` は flake input のほか、npins、`fetchFromGitHub`、ローカルパスのどれでも構いません。`mkNodeApps` は解決済みの `src` だけを受け取ります。`nodePackages.my-cli.src` は次のようにも書けます。
+
+```nix
+# npins
+src = (import ./npins).my-cli;
+
+# 自分で pin する
+src = pkgs.fetchFromGitHub {
+  owner = "some-owner";
+  repo = "my-cli";
+  rev = "0123456789abcdef0123456789abcdef01234567";
+  hash = "sha256-...";
+};
+```
+
+- `packages` の各エントリは `名前 -> mkNodeApp` の引数セットです。`pname` を省略するとエントリ名が使われます
+- `src` は path、derivation、path-like set（`outPath` を持つ set）のいずれかです。取得方法は問いません
+- `defaults` は全エントリにマージされる共通引数です（エントリ側の値が優先）
+- 返り値は `名前 -> derivation` の attrset です。`lib.mkNodeApps` も使えます
+
+### depsHash をまとめて更新する
+
+`depsHash` は `deps.lock.json` にまとめ、`mkNodeAppsDepsUpdateScript` で更新できます。`deps.lock.json` が無い場合は `deps` を空として扱います。ビルドには各エントリの `depsHash` が必要です。
+
+```console
+$ nix flake update my-cli
+$ nix run .#update-deps
+$ git add deps.lock.json
+$ nix build .#my-cli
+```
+
+- `deps.lock.json` は `名前 -> depsHash` の JSON です。読む側の Nix ファイルからの相対パスで `builtins.readFile ./deps.lock.json` のように指定します
+- `update-deps` は `depsHash` だけを再計算します。ソースの hash は再計算しません。deps の FOD をビルドするため、未取得の `src` は取得されます
+- git flake は未追跡ファイルを評価に含めないため、生成した `deps.lock.json` は `git add` してください。`.gitignore` に入れないでください
+- `nix flake update` は input の ref（既定ではブランチの先頭）を進めます。最新のリリースタグを選ぶわけではありません。タグに追随したい場合は、input の URL をタグに固定して手動で更新するか、npins などを使ってください
+- `deps` を直接渡すエントリは `update-deps` の対象外です
+
+`update-deps` を実行したディレクトリが `deps.lock.json` の基準になります。flake がサブディレクトリにある場合などは、`--root` で基準ディレクトリ、`--output` で出力先を指定できます。
+
+```console
+$ nix run .#update-deps -- --root nix
+$ nix run .#update-deps -- --output /path/to/deps.lock.json
+```
+
+`mkNodeAppsDepsUpdateScript` の引数:
+
+| 引数 | デフォルト | 説明 |
+| --- | --- | --- |
+| `packages` | （必須） | `名前 -> mkNodeApp` の引数セット。`deps` を直接渡すエントリは対象外 |
+| `defaults` | `{ }` | 全エントリにマージする共通引数。build 側と同じものを渡す |
+| `name` | `"update-node-apps-deps"` | 生成するアプリの名前 |
+| `output` | `"deps.lock.json"` | lock の出力先。`--root` からの相対 |
+
+`packageManager`、`pnpm`、`npmDepsFetcherVersion`、`pnpmInstallFlags`、`pnpmWorkspaces`、`yarnBerryMissingHashes` のように deps の取得結果に効く設定は、build 側と update 側の `defaults` に同じものを渡してください。片方だけ違うと `depsHash` がずれます。
+
 ## 出力
 
 `$out` にはビルド後のプロジェクトツリー全体（ソース、`node_modules`、ビルド成果物）が入ります。
@@ -305,7 +425,7 @@ pnpmInstallFlags = [ "--ignore-scripts" ];
 
 | 引数 | デフォルト | 説明 |
 | --- | --- | --- |
-| `src` | （必須） | ソースのパスまたは derivation |
+| `src` | （必須） | ソースのパス、derivation、path-like set（`outPath` を持つ set） |
 | `depsHash` | `lib.fakeHash` | 依存キャッシュのハッシュ。未設定ならビルドが正しい値を教えてくれる |
 | `deps` | `null` | `mkNodeDeps` が返す依存キャッシュ。指定するとフェッチせずに注入する（`depsHash` とは併用しない） |
 | `packageManager` | `null`（自動判定） | `"npm"` / `"pnpm"` / `"yarn"` / `"yarn-berry"` |
